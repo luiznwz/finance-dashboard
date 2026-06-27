@@ -12,6 +12,8 @@ import {
   AlertCircle,
   FileSpreadsheet,
   FileText,
+  Cloud,
+  ExternalLink,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -33,6 +35,14 @@ import {
   clearHandle,
   requestPermission,
 } from "@/lib/fs-access";
+import { googleConfigured } from "@/lib/google/config";
+import { signIn, signOut } from "@/lib/google/gis";
+import {
+  createSpreadsheet,
+  findSpreadsheet,
+  readData,
+  sheetUrl,
+} from "@/lib/google/sheets";
 
 function isAbort(e: unknown): boolean {
   return e instanceof DOMException && e.name === "AbortError";
@@ -42,14 +52,84 @@ export function Connection() {
   const handle = useFinance((s) => s.handle);
   const pendingHandle = useFinance((s) => s.pendingHandle);
   const fileName = useFinance((s) => s.fileName);
+  const googleId = useFinance((s) => s.googleId);
+  const googleActive = useFinance((s) => s.googleActive);
   const saveStatus = useFinance((s) => s.saveStatus);
   const importData = useFinance((s) => s.importData);
   const setHandle = useFinance((s) => s.setHandle);
   const disconnect = useFinance((s) => s.disconnect);
+  const setGoogle = useFinance((s) => s.setGoogle);
+  const activateGoogle = useFinance((s) => s.activateGoogle);
+  const clearGoogle = useFinance((s) => s.clearGoogle);
   const saveNow = useFinance((s) => s.saveNow);
 
   const [busy, setBusy] = useState(false);
   const supported = fsSupported();
+  const hasGoogle = googleConfigured();
+
+  /* ----------------------------- Google nube ----------------------------- */
+
+  const onConnectGoogle = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await signIn();
+      let id = useFinance.getState().googleId;
+      let imported = false;
+      if (!id) id = await findSpreadsheet();
+      if (id) {
+        const parsed = await readData(id);
+        if (parsed.tx.length || parsed.hasConfig) {
+          importData(parsed);
+          imported = true;
+        }
+      } else {
+        id = await createSpreadsheet();
+      }
+      setGoogle(id);
+      if (!imported) await saveNow(); // hoja nueva/vacía: sube tus datos
+      toast.success("Conectado a Google Sheets");
+    } catch {
+      toast.error("No se pudo conectar con Google");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onReconnectGoogle = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await signIn();
+      const id = useFinance.getState().googleId;
+      if (id) {
+        try {
+          const parsed = await readData(id);
+          if (parsed.tx.length || parsed.hasConfig) importData(parsed);
+        } catch {
+          /* seguimos con los datos locales */
+        }
+      }
+      activateGoogle();
+      toast.success("Reconectado a Google Sheets");
+    } catch {
+      toast.error("No se pudo reconectar con Google");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onDisconnectGoogle = () => {
+    signOut();
+    clearGoogle();
+  };
+
+  const onOpenSheets = () => {
+    const id = useFinance.getState().googleId;
+    if (id) window.open(sheetUrl(id), "_blank", "noopener");
+  };
+
+  /* ----------------------------- Archivo local --------------------------- */
 
   const onConnect = async () => {
     if (busy) return;
@@ -60,7 +140,6 @@ export function Connection() {
       if (parsed.tx.length || parsed.hasConfig) importData(parsed);
       setHandle(h, h.name);
       await saveHandle(h);
-      // Archivo vacío: adopta tus datos actuales escribiéndolos.
       if (!parsed.tx.length && !parsed.hasConfig) await saveNow();
       if (parsed.skipped > 0) {
         toast.warning(
@@ -79,7 +158,7 @@ export function Connection() {
     if (busy) return;
     setBusy(true);
     try {
-      const h = await pickNew(); // sugiere Finanzas.xlsx por defecto
+      const h = await pickNew();
       setHandle(h, h.name);
       await saveHandle(h);
       await saveNow();
@@ -127,57 +206,125 @@ export function Connection() {
     );
   };
 
+  /* -------------------------------- Render ------------------------------- */
+
+  let connectionUi: React.ReactNode;
+  if (googleActive) {
+    connectionUi = (
+      <>
+        <StatusPill status={saveStatus} name="Google Sheets" icon={<Cloud className="size-3.5" />} />
+        <Button
+          variant="ghost"
+          size="sm"
+          className="gap-1.5 text-muted-foreground"
+          onClick={onOpenSheets}
+          title="Abrir en Google Sheets"
+        >
+          <ExternalLink className="size-4" />
+          <span className="hidden sm:inline">Abrir Sheets</span>
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-8 text-muted-foreground hover:text-destructive"
+          title="Desconectar"
+          aria-label="Desconectar de Google"
+          onClick={onDisconnectGoogle}
+        >
+          <Unplug className="size-4" />
+        </Button>
+      </>
+    );
+  } else if (googleId) {
+    connectionUi = (
+      <Button
+        variant="outline"
+        size="sm"
+        className="gap-1.5"
+        disabled={busy}
+        onClick={onReconnectGoogle}
+      >
+        <RefreshCw className="size-4" />
+        Reconectar Google
+      </Button>
+    );
+  } else if (handle) {
+    connectionUi = (
+      <>
+        <StatusPill status={saveStatus} name={fileName ?? ""} />
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-8 text-muted-foreground hover:text-destructive"
+          title="Desconectar"
+          aria-label="Desconectar"
+          onClick={onDisconnect}
+        >
+          <Unplug className="size-4" />
+        </Button>
+      </>
+    );
+  } else if (pendingHandle) {
+    connectionUi = (
+      <Button variant="outline" size="sm" className="gap-1.5" onClick={onReconnect}>
+        <RefreshCw className="size-4" />
+        Reconectar · {fileName}
+      </Button>
+    );
+  } else {
+    connectionUi = (
+      <>
+        {hasGoogle && (
+          <Button
+            size="sm"
+            className="gap-1.5"
+            disabled={busy}
+            onClick={onConnectGoogle}
+          >
+            <Cloud className="size-4" />
+            Conectar Google
+          </Button>
+        )}
+        {supported && (
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              disabled={busy}
+              onClick={onCreate}
+            >
+              <FilePlus2 className="size-4" />
+              <span className="hidden sm:inline">Crear archivo</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="gap-1.5 text-muted-foreground"
+              disabled={busy}
+              onClick={onConnect}
+              title="Conectar un archivo Excel/CSV existente"
+            >
+              <Link2 className="size-4" />
+              <span className="hidden md:inline">Conectar archivo</span>
+            </Button>
+          </>
+        )}
+        {!supported && !hasGoogle && (
+          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <AlertCircle className="size-3.5" />
+            <span className="hidden md:inline">
+              Auto-guardado solo en Chrome/Edge
+            </span>
+          </span>
+        )}
+      </>
+    );
+  }
+
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {handle ? (
-        <>
-          <StatusPill status={saveStatus} name={fileName ?? ""} />
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-8 text-muted-foreground hover:text-destructive"
-            title="Desconectar"
-            aria-label="Desconectar"
-            onClick={onDisconnect}
-          >
-            <Unplug className="size-4" />
-          </Button>
-        </>
-      ) : pendingHandle ? (
-        <Button variant="outline" size="sm" className="gap-1.5" onClick={onReconnect}>
-          <RefreshCw className="size-4" />
-          Reconectar · {fileName}
-        </Button>
-      ) : supported ? (
-        <>
-          <Button
-            variant="outline"
-            size="sm"
-            className="gap-1.5"
-            disabled={busy}
-            onClick={onConnect}
-          >
-            <Link2 className="size-4" />
-            Conectar
-          </Button>
-          <Button
-            size="sm"
-            className="gap-1.5"
-            disabled={busy}
-            onClick={onCreate}
-          >
-            <FilePlus2 className="size-4" />
-            <span className="hidden sm:inline">Crear archivo</span>
-          </Button>
-        </>
-      ) : (
-        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <AlertCircle className="size-3.5" />
-          <span className="hidden md:inline">
-            Auto-guardado solo en Chrome/Edge
-          </span>
-        </span>
-      )}
+      {connectionUi}
 
       <DropdownMenu>
         <DropdownMenuTrigger
@@ -209,12 +356,18 @@ export function Connection() {
 function StatusPill({
   status,
   name,
+  icon,
 }: {
   status: "idle" | "saving" | "saved" | "error";
   name: string;
+  icon?: React.ReactNode;
 }) {
   const map = {
-    idle: { cls: "bg-muted text-muted-foreground", icon: <Check className="size-3.5" />, tx: "Conectado" },
+    idle: {
+      cls: "bg-muted text-muted-foreground",
+      icon: icon ?? <Check className="size-3.5" />,
+      tx: "Conectado",
+    },
     saving: {
       cls: "bg-warn/15 text-warn-strong",
       icon: <Loader2 className="size-3.5 animate-spin" />,

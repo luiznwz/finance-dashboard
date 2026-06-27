@@ -5,6 +5,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useFinance } from "@/lib/store";
 import { fsSupported, loadHandle, queryPermission } from "@/lib/fs-access";
 import { readFileData } from "@/lib/persist-file";
+import { googleConfigured } from "@/lib/google/config";
+import { signInSilent } from "@/lib/google/gis";
+import { readData as readGoogle } from "@/lib/google/sheets";
 import { DashboardProvider } from "./dashboard-context";
 import { TopBar } from "./top-bar";
 import { QuickAdd } from "./quick-add";
@@ -29,6 +32,9 @@ export function Dashboard() {
   const setHandle = useFinance((s) => s.setHandle);
   const setPending = useFinance((s) => s.setPending);
   const importData = useFinance((s) => s.importData);
+  const googleId = useFinance((s) => s.googleId);
+  const googleActive = useFinance((s) => s.googleActive);
+  const activateGoogle = useFinance((s) => s.activateGoogle);
 
   // Reconexión silenciosa al archivo recordado (si el permiso sigue concedido).
   // El archivo es la fuente de verdad: se LEE antes de habilitar escrituras,
@@ -58,12 +64,34 @@ export function Dashboard() {
     };
   }, [isClient, setHandle, setPending, importData]);
 
+  // Reconexión silenciosa a Google (si la sesión sigue válida en este navegador).
+  // El Sheet en la nube es la fuente de verdad: se LEE antes de habilitar escrituras.
+  useEffect(() => {
+    if (!isClient || !googleId || googleActive || !googleConfigured()) return;
+    let cancelled = false;
+    (async () => {
+      const ok = await signInSilent();
+      if (!ok || cancelled) return; // queda pendiente → botón "Reconectar Google"
+      try {
+        const parsed = await readGoogle(googleId);
+        if (!cancelled && (parsed.tx.length || parsed.hasConfig))
+          importData(parsed);
+      } catch {
+        /* seguimos con los datos locales */
+      }
+      if (!cancelled) activateGoogle();
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isClient, googleId, googleActive, importData, activateGoogle]);
+
   // Vacía cualquier guardado pendiente al ocultar/cerrar la pestaña,
-  // para no perder el último cambio (la ventana de debounce es de 500ms).
+  // para no perder el último cambio (la ventana de debounce es de 700ms).
   useEffect(() => {
     const flush = () => {
       const s = useFinance.getState();
-      if (s.handle) void s.saveNow();
+      if (s.handle || (s.googleActive && s.googleId)) void s.saveNow();
     };
     const onVisibility = () => {
       if (document.visibilityState === "hidden") flush();

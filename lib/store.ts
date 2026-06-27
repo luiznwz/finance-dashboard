@@ -13,6 +13,7 @@ import type {
 import { uid } from "./format";
 import { dataToBlob } from "./persist-file";
 import { writeHandle } from "./fs-access";
+import { writeData as writeGoogle } from "./google/sheets";
 
 /* --------------------------- Datos por defecto --------------------------- */
 
@@ -38,71 +39,15 @@ const defaultCategorias = (): string[] => [
   "Otros",
 ];
 
-// Datos de ejemplo para que el dashboard no se vea vacío la primera vez.
-const SEED_ROWS: [string, string, string, number][] = [
-  ["2025-02", "Ingreso", "Salario", 14000],
-  ["2025-02", "Gasto Fijo", "Vivienda", 3200],
-  ["2025-02", "Gasto Fijo", "Servicios", 2200],
-  ["2025-02", "Gasto Variable", "Alimentación", 3900],
-  ["2025-02", "Gasto Variable", "Transporte", 1800],
-  ["2025-02", "Gasto Variable", "Otros", 2300],
-  ["2025-03", "Ingreso", "Salario", 15000],
-  ["2025-03", "Gasto Fijo", "Vivienda", 3200],
-  ["2025-03", "Gasto Fijo", "Servicios", 2200],
-  ["2025-03", "Gasto Fijo", "Salud", 1200],
-  ["2025-03", "Gasto Variable", "Alimentación", 4000],
-  ["2025-03", "Gasto Variable", "Transporte", 1900],
-  ["2025-03", "Gasto Variable", "Otros", 1600],
-  ["2025-04", "Ingreso", "Salario", 16000],
-  ["2025-04", "Gasto Fijo", "Vivienda", 3200],
-  ["2025-04", "Gasto Fijo", "Servicios", 2300],
-  ["2025-04", "Gasto Fijo", "Salud", 1200],
-  ["2025-04", "Gasto Variable", "Alimentación", 4100],
-  ["2025-04", "Gasto Variable", "Transporte", 1900],
-  ["2025-04", "Gasto Variable", "Otros", 2100],
-  ["2025-05", "Ingreso", "Salario", 17500],
-  ["2025-05", "Gasto Fijo", "Vivienda", 3200],
-  ["2025-05", "Gasto Fijo", "Servicios", 2300],
-  ["2025-05", "Gasto Fijo", "Salud", 1300],
-  ["2025-05", "Gasto Variable", "Alimentación", 4200],
-  ["2025-05", "Gasto Variable", "Transporte", 2000],
-  ["2025-05", "Gasto Variable", "Otros", 2200],
-  ["2025-06", "Ingreso", "Salario", 18600],
-  ["2025-06", "Gasto Fijo", "Vivienda", 3200],
-  ["2025-06", "Gasto Fijo", "Servicios", 2300],
-  ["2025-06", "Gasto Fijo", "Salud", 1500],
-  ["2025-06", "Gasto Variable", "Alimentación", 4200],
-  ["2025-06", "Gasto Variable", "Transporte", 2000],
-  ["2025-06", "Gasto Variable", "Otros", 2300],
-  ["2025-07", "Ingreso", "Salario", 18000],
-  ["2025-07", "Ingreso", "Freelance", 2000],
-  ["2025-07", "Gasto Fijo", "Vivienda", 3200],
-  ["2025-07", "Gasto Fijo", "Servicios", 2300],
-  ["2025-07", "Gasto Fijo", "Salud", 1500],
-  ["2025-07", "Gasto Variable", "Alimentación", 4200],
-  ["2025-07", "Gasto Variable", "Transporte", 2000],
-  ["2025-07", "Gasto Variable", "Otros", 2300],
-];
-
+// El panel empieza VACÍO (pensado para compartir el link: cada persona
+// arranca de cero y va llenando sus propios datos).
 function seedData(): FinanceData {
   return {
-    tx: SEED_ROWS.map((r) => ({
-      id: uid(),
-      f: `${r[0]}-15`,
-      t: r[1],
-      c: r[2],
-      d: "",
-      m: r[3],
-    })),
+    tx: [],
     tipos: defaultTipos(),
     categorias: defaultCategorias(),
-    metas: [
-      { nombre: "Fondo de Emergencia", objetivo: 50000, ahorrado: 10000 },
-      { nombre: "Gym / Suplementos", objetivo: 5000, ahorrado: 3000 },
-      { nombre: "Viaje", objetivo: 20000, ahorrado: 7000 },
-      { nombre: "Gustos / Extras", objetivo: 5000, ahorrado: 2000 },
-    ],
-    presupuesto: { gastos: 20000, metaAhorro: 0.2 },
+    metas: [],
+    presupuesto: { gastos: 0, metaAhorro: 0.2 },
   };
 }
 
@@ -115,6 +60,10 @@ export interface FinanceStore extends FinanceData {
   /** Handle recordado que necesita re-autorización del usuario. */
   pendingHandle: FileSystemFileHandle | null;
   fileName: string | null;
+  /** Id de la hoja de Google conectada (se persiste para recordarla). */
+  googleId: string | null;
+  /** Hay token de Google activo (sesión iniciada en este navegador). */
+  googleActive: boolean;
   saveStatus: SaveStatus;
 
   setHydrated: () => void;
@@ -141,11 +90,14 @@ export interface FinanceStore extends FinanceData {
   // Presupuesto
   setPresupuesto: (patch: Partial<Presupuesto>) => void;
 
-  // Archivo
+  // Archivo / nube
   importData: (parsed: ParsedData) => void;
   setHandle: (handle: FileSystemFileHandle, name: string) => void;
   setPending: (handle: FileSystemFileHandle, name: string) => void;
   disconnect: () => void;
+  setGoogle: (id: string) => void;
+  activateGoogle: () => void;
+  clearGoogle: () => void;
   saveNow: () => Promise<void>;
 }
 
@@ -165,21 +117,26 @@ export const useFinance = create<FinanceStore>()(
     (set, get) => {
       let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
-      // Guarda en el archivo conectado (con debounce).
+      const googleSaving = (s: FinanceStore) => s.googleActive && !!s.googleId;
+
+      // Guarda en el destino conectado (Google o archivo) con debounce.
       const scheduleSave = () => {
-        if (!get().handle) return;
+        const cur = get();
+        if (!cur.handle && !googleSaving(cur)) return;
         set({ saveStatus: "saving" });
         if (saveTimer) clearTimeout(saveTimer);
         saveTimer = setTimeout(async () => {
           const s = get();
-          if (!s.handle) return;
           try {
-            await writeHandle(s.handle, dataToBlob(s, s.handle.name));
+            if (googleSaving(s)) await writeGoogle(s.googleId!, s);
+            else if (s.handle)
+              await writeHandle(s.handle, dataToBlob(s, s.handle.name));
+            else return;
             set({ saveStatus: "saved" });
           } catch {
             set({ saveStatus: "error" });
           }
-        }, 500);
+        }, 700);
       };
 
       return {
@@ -188,6 +145,8 @@ export const useFinance = create<FinanceStore>()(
         handle: null,
         pendingHandle: null,
         fileName: null,
+        googleId: null,
+        googleActive: false,
         saveStatus: "idle",
 
         setHydrated: () => set({ hydrated: true }),
@@ -279,6 +238,8 @@ export const useFinance = create<FinanceStore>()(
           set({
             handle,
             pendingHandle: null,
+            googleId: null,
+            googleActive: false,
             fileName: name,
             saveStatus: "saved",
           });
@@ -294,12 +255,27 @@ export const useFinance = create<FinanceStore>()(
             saveStatus: "idle",
           });
         },
+        setGoogle: (id) => {
+          set({
+            googleId: id,
+            googleActive: true,
+            handle: null,
+            pendingHandle: null,
+            fileName: null,
+            saveStatus: "saved",
+          });
+        },
+        activateGoogle: () => set({ googleActive: true }),
+        clearGoogle: () =>
+          set({ googleId: null, googleActive: false, saveStatus: "idle" }),
         saveNow: async () => {
           const s = get();
-          if (!s.handle) return;
+          if (!s.handle && !googleSaving(s)) return;
           set({ saveStatus: "saving" });
           try {
-            await writeHandle(s.handle, dataToBlob(s, s.handle.name));
+            if (googleSaving(s)) await writeGoogle(s.googleId!, s);
+            else if (s.handle)
+              await writeHandle(s.handle, dataToBlob(s, s.handle.name));
             set({ saveStatus: "saved" });
           } catch {
             set({ saveStatus: "error" });
@@ -324,6 +300,7 @@ export const useFinance = create<FinanceStore>()(
         categorias: s.categorias,
         metas: s.metas,
         presupuesto: s.presupuesto,
+        googleId: s.googleId,
       }),
       onRehydrateStorage: () => (state) => {
         state?.setHydrated();
