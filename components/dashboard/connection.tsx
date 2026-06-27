@@ -48,6 +48,20 @@ function isAbort(e: unknown): boolean {
   return e instanceof DOMException && e.name === "AbortError";
 }
 
+/** Traduce el error de Google a un mensaje accionable. */
+function googleErr(e: unknown): string {
+  const m = e instanceof Error ? e.message : String(e);
+  if (/access_denied/i.test(m))
+    return "acceso denegado — publica la app (o agrégate como test user)";
+  if (/disabled|has not been used|SERVICE_DISABLED|not.*enabled/i.test(m))
+    return "habilita Google Sheets API y Drive API en el proyecto";
+  if (/origin|invalid_client|idpiframe/i.test(m))
+    return "origen no autorizado en el cliente OAuth";
+  if (/popup|closed|cancel|interaction|abort|flow/i.test(m))
+    return "ventana cerrada antes de terminar";
+  return m.slice(0, 140) || "error desconocido";
+}
+
 export function Connection() {
   const handle = useFinance((s) => s.handle);
   const pendingHandle = useFinance((s) => s.pendingHandle);
@@ -92,8 +106,9 @@ export function Connection() {
       setGoogle(id, user);
       if (!imported) await saveNow(); // hoja nueva/vacía: sube tus datos
       toast.success(user ? `Conectado · ${user}` : "Conectado a Google Sheets");
-    } catch {
-      toast.error("No se pudo conectar con Google");
+    } catch (e) {
+      console.error("Google connect:", e);
+      toast.error("No se pudo conectar: " + googleErr(e));
     } finally {
       setBusy(false);
     }
@@ -117,8 +132,9 @@ export function Connection() {
       }
       activateGoogle(user);
       toast.success(user ? `Reconectado · ${user}` : "Reconectado a Google Sheets");
-    } catch {
-      toast.error("No se pudo reconectar con Google");
+    } catch (e) {
+      console.error("Google reconnect:", e);
+      toast.error("No se pudo reconectar: " + googleErr(e));
     } finally {
       setBusy(false);
     }

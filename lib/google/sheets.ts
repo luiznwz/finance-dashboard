@@ -17,7 +17,14 @@ async function api<T = unknown>(url: string, init?: RequestInit): Promise<T> {
     },
   });
   if (!res.ok) {
-    throw new Error(`Google API ${res.status}: ${await res.text()}`);
+    let detail = "";
+    try {
+      const j = (await res.json()) as { error?: { message?: string } };
+      detail = j?.error?.message ?? "";
+    } catch {
+      /* ignore */
+    }
+    throw new Error(`HTTP ${res.status}${detail ? ": " + detail : ""}`);
   }
   return res.json() as Promise<T>;
 }
