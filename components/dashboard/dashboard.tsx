@@ -6,7 +6,7 @@ import { useFinance } from "@/lib/store";
 import { fsSupported, loadHandle, queryPermission } from "@/lib/fs-access";
 import { readFileData } from "@/lib/persist-file";
 import { googleConfigured } from "@/lib/google/config";
-import { signInSilent } from "@/lib/google/gis";
+import { signInSilent, getUserInfo } from "@/lib/google/gis";
 import { readData as readGoogle } from "@/lib/google/sheets";
 import { DashboardProvider } from "./dashboard-context";
 import { TopBar } from "./top-bar";
@@ -72,6 +72,7 @@ export function Dashboard() {
     (async () => {
       const ok = await signInSilent();
       if (!ok || cancelled) return; // queda pendiente → botón "Reconectar Google"
+      const info = await getUserInfo().catch(() => null);
       try {
         const parsed = await readGoogle(googleId);
         if (!cancelled && (parsed.tx.length || parsed.hasConfig))
@@ -79,7 +80,8 @@ export function Dashboard() {
       } catch {
         /* seguimos con los datos locales */
       }
-      if (!cancelled) activateGoogle();
+      if (!cancelled)
+        activateGoogle(info ? info.name || info.email : undefined);
     })();
     return () => {
       cancelled = true;

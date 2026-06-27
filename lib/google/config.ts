@@ -3,7 +3,9 @@
 export const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ?? "";
 
 // drive.file = el app sólo accede a los archivos que él mismo crea (privacidad).
-export const GOOGLE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+// email/profile = para mostrar el nombre / correo de la cuenta conectada.
+export const GOOGLE_SCOPE =
+  "email profile https://www.googleapis.com/auth/drive.file";
 
 export const SHEET_TITLE = "Dashboard Financiero";
 

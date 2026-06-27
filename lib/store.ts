@@ -64,6 +64,8 @@ export interface FinanceStore extends FinanceData {
   googleId: string | null;
   /** Hay token de Google activo (sesión iniciada en este navegador). */
   googleActive: boolean;
+  /** Nombre / correo de la cuenta de Google conectada. */
+  googleUser: string | null;
   saveStatus: SaveStatus;
 
   setHydrated: () => void;
@@ -95,8 +97,8 @@ export interface FinanceStore extends FinanceData {
   setHandle: (handle: FileSystemFileHandle, name: string) => void;
   setPending: (handle: FileSystemFileHandle, name: string) => void;
   disconnect: () => void;
-  setGoogle: (id: string) => void;
-  activateGoogle: () => void;
+  setGoogle: (id: string, user?: string | null) => void;
+  activateGoogle: (user?: string | null) => void;
   clearGoogle: () => void;
   saveNow: () => Promise<void>;
 }
@@ -147,6 +149,7 @@ export const useFinance = create<FinanceStore>()(
         fileName: null,
         googleId: null,
         googleActive: false,
+        googleUser: null,
         saveStatus: "idle",
 
         setHydrated: () => set({ hydrated: true }),
@@ -255,19 +258,26 @@ export const useFinance = create<FinanceStore>()(
             saveStatus: "idle",
           });
         },
-        setGoogle: (id) => {
+        setGoogle: (id, user) => {
           set({
             googleId: id,
             googleActive: true,
+            googleUser: user ?? null,
             handle: null,
             pendingHandle: null,
             fileName: null,
             saveStatus: "saved",
           });
         },
-        activateGoogle: () => set({ googleActive: true }),
+        activateGoogle: (user) =>
+          set(user !== undefined ? { googleActive: true, googleUser: user } : { googleActive: true }),
         clearGoogle: () =>
-          set({ googleId: null, googleActive: false, saveStatus: "idle" }),
+          set({
+            googleId: null,
+            googleActive: false,
+            googleUser: null,
+            saveStatus: "idle",
+          }),
         saveNow: async () => {
           const s = get();
           if (!s.handle && !googleSaving(s)) return;
@@ -284,7 +294,8 @@ export const useFinance = create<FinanceStore>()(
       };
     },
     {
-      name: "finance-dashboard-v1",
+      // v2: empieza vacío (descarta el cache de demo de versiones anteriores).
+      name: "finance-dashboard-v2",
       storage: createJSONStorage(() =>
         typeof window !== "undefined"
           ? window.localStorage
@@ -301,6 +312,7 @@ export const useFinance = create<FinanceStore>()(
         metas: s.metas,
         presupuesto: s.presupuesto,
         googleId: s.googleId,
+        googleUser: s.googleUser,
       }),
       onRehydrateStorage: () => (state) => {
         state?.setHydrated();

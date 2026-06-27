@@ -113,6 +113,17 @@ export function hasToken(): boolean {
   return !!token && Date.now() < expiresAt;
 }
 
+/** Nombre / correo de la cuenta de Google conectada. */
+export async function getUserInfo(): Promise<{ email: string; name: string }> {
+  const t = await getToken();
+  const res = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+    headers: { Authorization: `Bearer ${t}` },
+  });
+  if (!res.ok) throw new Error("No se pudo obtener la cuenta");
+  const j = (await res.json()) as { email?: string; name?: string };
+  return { email: j.email ?? "", name: j.name ?? j.email ?? "" };
+}
+
 export function signOut(): void {
   const accounts = gapi();
   if (token && accounts) {

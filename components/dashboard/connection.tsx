@@ -36,7 +36,7 @@ import {
   requestPermission,
 } from "@/lib/fs-access";
 import { googleConfigured } from "@/lib/google/config";
-import { signIn, signOut } from "@/lib/google/gis";
+import { signIn, signOut, getUserInfo } from "@/lib/google/gis";
 import {
   createSpreadsheet,
   findSpreadsheet,
@@ -54,6 +54,7 @@ export function Connection() {
   const fileName = useFinance((s) => s.fileName);
   const googleId = useFinance((s) => s.googleId);
   const googleActive = useFinance((s) => s.googleActive);
+  const googleUser = useFinance((s) => s.googleUser);
   const saveStatus = useFinance((s) => s.saveStatus);
   const importData = useFinance((s) => s.importData);
   const setHandle = useFinance((s) => s.setHandle);
@@ -74,6 +75,8 @@ export function Connection() {
     setBusy(true);
     try {
       await signIn();
+      const info = await getUserInfo().catch(() => null);
+      const user = info ? info.name || info.email : null;
       let id = useFinance.getState().googleId;
       let imported = false;
       if (!id) id = await findSpreadsheet();
@@ -86,9 +89,9 @@ export function Connection() {
       } else {
         id = await createSpreadsheet();
       }
-      setGoogle(id);
+      setGoogle(id, user);
       if (!imported) await saveNow(); // hoja nueva/vacía: sube tus datos
-      toast.success("Conectado a Google Sheets");
+      toast.success(user ? `Conectado · ${user}` : "Conectado a Google Sheets");
     } catch {
       toast.error("No se pudo conectar con Google");
     } finally {
@@ -101,6 +104,8 @@ export function Connection() {
     setBusy(true);
     try {
       await signIn();
+      const info = await getUserInfo().catch(() => null);
+      const user = info ? info.name || info.email : null;
       const id = useFinance.getState().googleId;
       if (id) {
         try {
@@ -110,8 +115,8 @@ export function Connection() {
           /* seguimos con los datos locales */
         }
       }
-      activateGoogle();
-      toast.success("Reconectado a Google Sheets");
+      activateGoogle(user);
+      toast.success(user ? `Reconectado · ${user}` : "Reconectado a Google Sheets");
     } catch {
       toast.error("No se pudo reconectar con Google");
     } finally {
@@ -212,7 +217,11 @@ export function Connection() {
   if (googleActive) {
     connectionUi = (
       <>
-        <StatusPill status={saveStatus} name="Google Sheets" icon={<Cloud className="size-3.5" />} />
+        <StatusPill
+          status={saveStatus}
+          name={googleUser ?? "Google Sheets"}
+          icon={<Cloud className="size-3.5" />}
+        />
         <Button
           variant="ghost"
           size="sm"
