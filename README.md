@@ -1,36 +1,51 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Dashboard Financiero
 
-## Getting Started
+Painel de finanças pessoais em **Next.js + shadcn/ui**, conectado a um arquivo **Excel (.xlsx) ou CSV**.
+Você lança tudo pelo dashboard — ingresos, gastos fijos/variables, ahorro, metas e presupuesto —
+e cada mudança é **salva automaticamente** no seu arquivo. O fluxo é **dashboard → arquivo** (não o contrário).
+O arquivo funciona como o "banco de dados": o Chrome lembra qual é, então ao voltar ao site ele
+reconecta sozinho (não precisa adicionar de novo).
 
-First, run the development server:
+UI em espanhol · moeda Lempira (L).
+
+## Stack
+
+- Next.js 16 (App Router) + React 19
+- Tailwind CSS v4 + shadcn/ui (Base UI)
+- Recharts (gráficos) · Zustand (estado) · SheetJS/xlsx (Excel) · File System Access API (auto-save no arquivo)
+
+## Rodar (precisa de Node 18+, recomendado 20)
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+nvm use            # usa o Node 20 do .nvmrc
+npm install        # só na primeira vez
+npm run dev        # abre em http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+> O `node` padrão da máquina é o 16, que **não** roda o Next 16. Use `nvm use` (ou `nvm use 20`) antes.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Como usar
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. **Lançar movimentos** — preencha Fecha / Tipo / Categoría / Monto e clique **Agregar**.
+   Edite ou apague na tabela "Movimientos del mes".
+2. **Conectar ao Excel/CSV** (Chrome ou Edge):
+   - **Crear archivo** → escolhe onde salvar um `Finanzas.xlsx` novo (também pode escolher `.csv`).
+   - **Conectar** → liga a um arquivo `.xlsx` ou `.csv` já existente (detecta pela extensão).
+   - A partir daí, **toda** alteração grava sozinha no arquivo (indicador "Guardado").
+   - O app **lembra** o arquivo entre sessões e reconecta sozinho (re-pede permissão se necessário).
+3. **Exportar** — baixa uma cópia em **Excel (.xlsx)** ou **CSV (.csv)** a qualquer momento
+   (funciona em todos os navegadores, inclusive Safari/Firefox, que não têm o auto-save direto no arquivo).
+4. **Administrar** — gerencie tipos (cada um conta como Ingreso ou Gasto), categorías e metas de ahorro.
 
-## Learn More
+## O que o dashboard mostra
 
-To learn more about Next.js, take a look at the following resources:
+- KPIs: Ingresos · Gastos · Ahorro · % de ahorro (do mês selecionado).
+- Distribución de gastos (donut por tipo) e Evolución del ahorro (últimos 6 meses).
+- Gastos por categoría, Metas de ahorro (com progresso editável) e Control de presupuesto.
+- Tabela de movimentos do mês, com seletor de mês no topo.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Os dados ficam no `localStorage` (cache de trabalho) e, quando há um arquivo conectado,
+espelhados nele. O **.xlsx** usa 3 abas: `Movimientos`, `Config` (metas + presupuesto) e
+`Listas` (tipos + categorías). O **.csv** guarda o ledger `Fecha, Tipo, Naturaleza, Categoría,
+Descripción, Monto` + uma seção de configuração (`# TIPO/# CATEGORIA/# META/# PRESUPUESTO`).
+Os dois fazem round-trip completo (ler de volta restaura tudo).
